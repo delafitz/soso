@@ -1,0 +1,114 @@
+/* soso greeter — minimal styling.
+ *
+ * Loaded as the built-in stylesheet. Override any of this by passing
+ * `--style /path/to/your.css`; your rules win (loaded at USER priority).
+ */
+
+/* The whole window — keep it dark so a missing background looks intentional. */
+window {
+    background-color: #2e3440;
+    color: #eceff4;
+    font-family: "RobotoMono Nerd Font";
+    font-weight: 300;
+}
+
+/* The centered login card sitting over the background image. Its size is set
+ * in Rust (≈ a third of the screen); here we keep it flat and rectangular. */
+.card {
+    background-color: alpha(#2e3440, 0.2);
+    border: 1px solid alpha(#81a1c1, 0.05);
+    border-radius: 0;
+    padding: 28px 28px;
+    box-shadow: 0 12px 30px alpha(black, 0.30);
+}
+
+.title {
+    font-family: "Montserrat";
+    font-weight: 400;
+    font-size: 24px;
+    color: alpha(#88c0d0, 0.40);
+}
+
+/* "Last login: …" text, sharing the header line with the title. */
+.subtitle {
+    font-family: "Montserrat";
+    font-weight: 300;
+    font-size: 14px;
+    color: alpha(#81a1c1, 0.30);
+}
+
+/* Username / password groups: a small upper-right label over a flat input. */
+.field {
+    padding: 5px 12px 7px 12px;
+    border-radius: 0;
+    background-color: alpha(#3b4252, 0.10);
+    border: 1px solid alpha(#eceff4, 0.01);
+    /* suppress GTK's default focus outline; we indicate focus via the border */
+    outline-style: none;
+}
+
+.field:focus-within {
+    background-color: alpha(#3b4252, 0.15);
+    border: 1px solid alpha(#88c0d0, 0.10);
+}
+
+/* The small, upper-right caption ("username" / "password"). */
+.field-label {
+    font-family: "Montserrat";
+    font-size: 11px;
+    font-weight: 400;
+    /* letter-spacing: 1px; */
+    color: alpha(#88c0d0, 0.16);
+}
+
+/* The actual text input, flattened so the group provides the chrome. */
+.field-input,
+.field-input > text {
+    background-color: transparent;
+    background-image: none;
+}
+
+.field-input {
+    font-size: 30px;
+    font-weight: 300;
+    /* letter-spacing: 0.5px; */
+    /* Give the 30px line full vertical room so ascenders/caps aren't clipped. */
+    min-height: 36px;
+    padding: 3px 0;
+    border: none;
+    box-shadow: none;
+    outline-style: none;
+    color: alpha(#8fbcbb, 0.7);
+    caret-color: #88c0d0;
+}
+
+/* Status / error line at the bottom of the card. */
+.status {
+    font-size: 13px;
+    color: #bf616a;
+    margin-top: 4px;
+    min-height: 16px;
+}
+
+/* Transparent system-info panel to the right of the login card: a terminal-ish
+ * list of values in soft green, with a soft shadow so it stays legible over the
+ * (blurred) wallpaper. */
+.info-panel {
+    padding: 2px 0;
+}
+
+.info-value {
+    font-family: "VictorMono Nerd Font";
+    font-weight: 400;
+    font-size: 16px;
+    color: alpha(#a3be8c, 0.50);
+    /* text-shadow: 0 1px 3px alpha(black, 0.7); */
+}
+
+/* Clock pinned to the top-center of the window. */
+.clock {
+    font-family: "Montserrat";
+    font-weight: 500;
+    font-size: 18px;
+    color: alpha(#5e81ac, 0.90);
+}

@@ -1,0 +1,18 @@
+[package]
+name = "soso"
+version = "0.1.0"
+edition = "2021"
+description = "A minimal Rust + GTK4 greeter for greetd on Wayland"
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.9", features = ["v4_10"] }
+greetd_ipc = { version = "0.10", features = ["sync-codec"] }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+libc = "0.2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
