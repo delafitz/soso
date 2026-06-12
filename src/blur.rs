@@ -45,10 +45,24 @@ mod imp {
                 return;
             };
             let radius = self.radius.get();
-            if radius > 0.0 {
+            let width = self.obj().width() as f32;
+            let height = self.obj().height() as f32;
+            if radius > 0.0 && width > 0.0 && height > 0.0 {
+                // A plain blur samples beyond the child's edges, where there's
+                // only transparency — that bleeds in and leaves a faded halo
+                // around the wallpaper. So overscan: render the child a little
+                // larger than us (by ~the blur reach on every side) so the
+                // kernel reads real pixels at the edges, then clip back to our
+                // bounds to hide the overdraw. The slight zoom is imperceptible.
+                let margin = (radius * 2.0) as f32;
+                let bounds = gtk::graphene::Rect::new(0.0, 0.0, width, height);
+                snapshot.push_clip(&bounds);
                 snapshot.push_blur(radius);
+                snapshot.translate(&gtk::graphene::Point::new(-margin, -margin));
+                snapshot.scale((width + 2.0 * margin) / width, (height + 2.0 * margin) / height);
                 self.obj().snapshot_child(&child, snapshot);
-                snapshot.pop();
+                snapshot.pop(); // blur
+                snapshot.pop(); // clip
             } else {
                 self.obj().snapshot_child(&child, snapshot);
             }
