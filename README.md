@@ -51,7 +51,8 @@ argument overrides that default location.
 
 Override hooks: `window`, `.card`, `.title`, `.subtitle`, `.field` (the bordered
 group), `.field-label` (the small caption), `.field-input` (the text entry),
-`.status`, `.info-panel` and `.info-value` (the system-info readout).
+`.log` (the progress/error log) with `.log-line` / `.log-error` per line,
+`.info-panel` and `.info-value` (the system-info readout).
 
 ## System info panel
 
@@ -90,14 +91,16 @@ greetd connection needed):
 SOSO_WINDOWED=1 cargo run -- --config ./soso.toml
 ```
 
-Pressing Enter in the password field will report that `GREETD_SOCK` is unset —
-that's expected outside a real greetd session.
+Pressing Enter in the password field will report, in the card's log line, that
+`GREETD_SOCK` is unset — that's expected outside a real greetd session.
 
 ## Status / limitations
 
-- The greetd auth exchange runs on the GTK main thread, so the UI freezes
-  briefly while PAM processes a wrong password. Fine for a minimal greeter;
-  moving auth to a worker thread is the obvious next step.
+- The greetd conversation (connect → authenticate → start) runs on a worker
+  thread, so the card stays responsive while PAM works. Progress and any PAM
+  info/error messages stream into a small log at the bottom of the card. Note
+  that once greetd starts the session it replaces the greeter, so the log covers
+  the auth phase only — not the incoming compositor's own startup.
 - Single hard-coded session command — no session picker yet.
 - Standard password (PAM `Secret`) flow only; multi-prompt / OTP auth isn't
   handled.

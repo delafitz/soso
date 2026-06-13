@@ -7,8 +7,10 @@ background = "/usr/share/backgrounds/horizon.jpg"
 # Gaussian blur radius (px) applied to the background. 0 disables it.
 background_blur = 16.0
 
-# Command (argv array) launched as the user's session after login.
-session_command = ["niri-session"]
+# Command (argv array) launched as the user's session after login. Launching
+# `niri --session` directly skips the niri-session shell wrapper (and its
+# synchronous systemctl/dbus round-trips), so the session comes up faster.
+session_command = ["niri", "--session"]
 
 # Username to pre-fill in the login field. Leave empty to reuse the user from
 # the last successful login (recorded in state_file).

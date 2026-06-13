@@ -25,7 +25,7 @@ window {
 .title {
     font-family: "Montserrat";
     font-weight: 400;
-    font-size: 24px;
+    font-size: 28px;
     color: alpha(#88c0d0, 0.40);
 }
 
@@ -33,7 +33,7 @@ window {
 .subtitle {
     font-family: "Montserrat";
     font-weight: 300;
-    font-size: 14px;
+    font-size: 18px;
     color: alpha(#81a1c1, 0.30);
 }
 
@@ -55,7 +55,7 @@ window {
 /* The small, upper-right caption ("username" / "password"). */
 .field-label {
     font-family: "Montserrat";
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 400;
     /* letter-spacing: 1px; */
     color: alpha(#88c0d0, 0.16);
@@ -69,11 +69,11 @@ window {
 }
 
 .field-input {
-    font-size: 30px;
+    font-size: 36px;
     font-weight: 300;
     /* letter-spacing: 0.5px; */
     /* Give the 30px line full vertical room so ascenders/caps aren't clipped. */
-    min-height: 36px;
+    min-height: 48px;
     padding: 3px 0;
     border: none;
     box-shadow: none;
@@ -82,12 +82,23 @@ window {
     caret-color: #88c0d0;
 }
 
-/* Status / error line at the bottom of the card. */
-.status {
-    font-size: 13px;
+/* Streaming auth/session log: a transparent panel sitting just below the card
+ * (positioned in Rust). Dim, terminal-ish progress lines, errors picked out in
+ * red. No background of its own so the wallpaper shows through. */
+.log {
+    background-color: transparent;
+    min-height: 18px;
+}
+
+.log-line {
+    font-family: "VictorMono Nerd Font";
+    font-size: 16px;
+    font-weight: 400;
+    color: alpha(#81a1c1, 0.45);
+}
+
+.log-error {
     color: #bf616a;
-    margin-top: 4px;
-    min-height: 16px;
 }
 
 /* Transparent system-info panel to the right of the login card: a terminal-ish
@@ -100,7 +111,7 @@ window {
 .info-value {
     font-family: "VictorMono Nerd Font";
     font-weight: 400;
-    font-size: 16px;
+    font-size: 20px;
     color: alpha(#a3be8c, 0.50);
     /* text-shadow: 0 1px 3px alpha(black, 0.7); */
 }
@@ -109,6 +120,6 @@ window {
 .clock {
     font-family: "Montserrat";
     font-weight: 500;
-    font-size: 18px;
+    font-size: 28px;
     color: alpha(#5e81ac, 0.90);
 }

@@ -38,7 +38,16 @@ impl Greetd {
     /// `Ok(())` once greetd accepts the credentials (the session is created but
     /// not yet started). On failure the session is cancelled so the caller can
     /// let the user try again.
-    pub fn authenticate(&mut self, username: &str, password: &str) -> Result<(), String> {
+    ///
+    /// PAM relays informational and error messages (password-expiry warnings,
+    /// account notices, etc.) through this exchange; each is handed to
+    /// `on_message` so the caller can surface it in the UI.
+    pub fn authenticate(
+        &mut self,
+        username: &str,
+        password: &str,
+        mut on_message: impl FnMut(&str),
+    ) -> Result<(), String> {
         let mut response = self.request(Request::CreateSession {
             username: username.to_string(),
         })?;
@@ -57,9 +66,9 @@ impl Greetd {
                     let answer = match auth_message_type {
                         // The password prompt — supply what the user typed.
                         AuthMessageType::Secret => Some(password.to_string()),
-                        // Informational messages carry no input.
+                        // Informational messages carry no input; show them.
                         AuthMessageType::Info | AuthMessageType::Error => {
-                            eprintln!("soso: greetd says: {auth_message}");
+                            on_message(&auth_message);
                             None
                         }
                         // A visible prompt (e.g. an OTP) is not part of the

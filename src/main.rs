@@ -10,9 +10,7 @@ mod greetd;
 mod state;
 mod sysinfo;
 
-use std::cell::RefCell;
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use gtk::gdk::Display;
 use gtk::prelude::*;
@@ -30,6 +28,20 @@ const APP_ID: &str = "dev.soso.greeter";
 /// Built-in stylesheet, always loaded first; an external `--style` file (or the
 /// configured one) is layered on top so users can override it.
 const DEFAULT_CSS: &str = include_str!("../style.css");
+/// How many recent lines the in-card log keeps before dropping the oldest.
+const LOG_MAX_LINES: usize = 6;
+
+/// A message from the background greetd worker to the GTK main thread. The
+/// worker drives the (blocking) login conversation off the UI thread and streams
+/// these back so the card can stay responsive and show progress.
+enum SessionEvent {
+    /// A progress or PAM info line to append to the log.
+    Log(String),
+    /// The attempt failed; show the reason and re-enable the inputs.
+    Error(String),
+    /// greetd accepted the session; the greeter is about to be replaced.
+    Started,
+}
 
 /// Command-line options. A greeter only needs to know where its config and
 /// (optionally) an override stylesheet live.
@@ -86,6 +98,10 @@ fn main() -> glib::ExitCode {
     }
     let config = Config::load(&args.config);
 
+    // Drop the harmless xdg-desktop-portal warnings GTK emits with no portal
+    // present (the greeter's normal environment). Must run before GTK starts.
+    filter_portal_warnings();
+
     // NON_UNIQUE: greeters run without a session bus, so we must not try to
     // become the single owner of the app id over D-Bus.
     let app = Application::builder()
@@ -103,6 +119,29 @@ fn main() -> glib::ExitCode {
     app.connect_startup(move |_| load_css(style.as_deref()));
     app.connect_activate(move |app| build_ui(app, &config));
     app.run_with_args::<glib::GString>(&[])
+}
+
+/// GTK reaches for xdg-desktop-portal (Settings/Inhibit/Registry) over D-Bus on
+/// startup. The greeter runs under cage/greetd with no portal and no session
+/// bus, so each launch prints a few `Gdk-WARNING **: ... portal ...` lines.
+/// They're harmless, so install a GLib log writer that drops exactly those and
+/// forwards everything else to the default writer untouched.
+fn filter_portal_warnings() {
+    glib::log_set_writer_func(|level, fields| {
+        let field = |key| {
+            fields
+                .iter()
+                .find(|f| f.key() == key)
+                .and_then(|f| f.value_str())
+        };
+        let is_gdk_portal = field("GLIB_DOMAIN") == Some("Gdk")
+            && field("MESSAGE").is_some_and(|m| m.contains("portal"));
+        if is_gdk_portal {
+            glib::LogWriterOutput::Handled
+        } else {
+            glib::log_writer_default(level, fields)
+        }
+    });
 }
 
 /// Load the built-in CSS, then layer an optional override file on top.
@@ -198,19 +237,41 @@ fn build_ui(app: &Application, config: &Config) {
     let username_field = labeled_field("username", &username);
     let password_field = labeled_field("password", &password);
 
-    let status = Label::builder().label("").css_classes(["status"]).build();
+    // Streaming log: validation errors, then auth/session progress and any PAM
+    // messages, newest at the bottom. Driven by the background worker below. It
+    // sits in its own transparent panel below the card (added to the overlay).
+    let log = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(2)
+        .halign(Align::Start)
+        .css_classes(["log"])
+        .build();
+
+    // The two inputs grouped together with generous spacing so they don't crowd
+    // each other.
+    let form = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(20)
+        .build();
+    form.append(&username_field);
+    form.append(&password_field);
 
     let card = GtkBox::builder()
         .orientation(Orientation::Vertical)
-        .spacing(12)
+        .spacing(24)
         .halign(Align::Center)
         .valign(Align::Center)
         .css_classes(["card"])
         .build();
+    // The card has a fixed height (a third of the screen) but its content is
+    // shorter; expanding spacers above and below center the header+form block
+    // vertically instead of letting it cling to the top.
+    let top_spacer = GtkBox::builder().vexpand(true).build();
+    let bottom_spacer = GtkBox::builder().vexpand(true).build();
+    card.append(&top_spacer);
     card.append(&header);
-    card.append(&username_field);
-    card.append(&password_field);
-    card.append(&status);
+    card.append(&form);
+    card.append(&bottom_spacer);
 
     // Fixed card size: 40% of the screen width, a third of its height. Set in
     // Rust because GTK CSS has no screen-relative units.
@@ -262,6 +323,19 @@ fn build_ui(app: &Application, config: &Config) {
     // Login card stays centered in the window.
     overlay.add_overlay(&card);
 
+    // Streaming log flows in a transparent panel just below the card, its left
+    // edge aligned with the card. Like the info panel, monitor metrics place it
+    // (under cage the window fills the monitor).
+    log.set_halign(Align::Start);
+    log.set_valign(Align::Start);
+    if let Some((mw, mh)) = monitor_size() {
+        let card_w = mw * 2 / 5;
+        let card_h = mh / 3;
+        log.set_margin_start((mw - card_w) / 2);
+        log.set_margin_top((mh + card_h) / 2 + 16);
+    }
+    overlay.add_overlay(&log);
+
     // Info panel flows to the right of the card, aligned with its top edge.
     // Under cage the window fills the monitor, so monitor metrics place it.
     info.set_halign(Align::Start);
@@ -276,11 +350,35 @@ fn build_ui(app: &Application, config: &Config) {
     overlay.add_overlay(&clock);
     window.set_child(Some(&overlay));
 
-    // Wire up the login action. The greetd connection lives in an Rc<RefCell>
-    // so it survives across attempts (each failure reconnects).
-    let greetd: Rc<RefCell<Option<Greetd>>> = Rc::new(RefCell::new(None));
     let session_command = config.session_command.clone();
     let state_file = config.state_file.clone();
+
+    // Channel from the background greetd worker back to this (GTK main) thread.
+    let (tx, rx) = async_channel::unbounded::<SessionEvent>();
+
+    // Drain worker events on the main loop and reflect them in the log.
+    glib::spawn_future_local({
+        let log = log.clone();
+        let username = username.clone();
+        let password = password.clone();
+        async move {
+            while let Ok(event) = rx.recv().await {
+                match event {
+                    SessionEvent::Log(msg) => log_line(&log, &msg, false),
+                    SessionEvent::Error(msg) => {
+                        log_line(&log, &msg, true);
+                        // Let the user try again.
+                        username.set_sensitive(true);
+                        password.set_sensitive(true);
+                        password.set_text("");
+                        password.grab_focus();
+                    }
+                    // greetd is tearing the greeter down; nothing left to do.
+                    SessionEvent::Started => log_line(&log, "Session started.", false),
+                }
+            }
+        }
+    });
 
     // Enter in the username field just advances to the password field.
     username.connect_activate({
@@ -290,52 +388,59 @@ fn build_ui(app: &Application, config: &Config) {
         }
     });
 
-    // Enter in the password field performs the login.
+    // Enter in the password field kicks off the login on a worker thread so the
+    // UI stays live while PAM/greetd (which can take a second) does its work.
     password.connect_activate({
         let username = username.clone();
         let password = password.clone();
-        let status = status.clone();
+        let log = log.clone();
+        let tx = tx.clone();
         move |_| {
             let user = username.text().trim().to_string();
+            log_clear(&log);
             if user.is_empty() {
-                status.set_label("Enter a username");
+                log_line(&log, "Enter a username", true);
+                username.grab_focus();
                 return;
             }
             let pass = password.text().to_string();
 
-            // (Re)connect to greetd for this attempt.
-            let mut conn = greetd.borrow_mut();
-            if conn.is_none() {
-                match Greetd::connect() {
-                    Ok(g) => *conn = Some(g),
-                    Err(e) => {
-                        status.set_label(&e);
-                        return;
-                    }
+            // Lock the inputs until the worker reports back (error re-enables).
+            username.set_sensitive(false);
+            password.set_sensitive(false);
+
+            let tx = tx.clone();
+            let session_command = session_command.clone();
+            let state_file = state_file.clone();
+            std::thread::spawn(move || {
+                let send = |event| {
+                    let _ = tx.send_blocking(event);
+                };
+                send(SessionEvent::Log("Connecting to greetd…".into()));
+                let mut greetd = match Greetd::connect() {
+                    Ok(g) => g,
+                    Err(e) => return send(SessionEvent::Error(e)),
+                };
+
+                send(SessionEvent::Log("Authenticating…".into()));
+                let auth = greetd.authenticate(&user, &pass, |msg| {
+                    let _ = tx.send_blocking(SessionEvent::Log(msg.to_string()));
+                });
+                if let Err(e) = auth {
+                    return send(SessionEvent::Error(e));
                 }
-            }
-            let g = conn.as_mut().unwrap();
+                send(SessionEvent::Log("Authenticated.".into()));
 
-            // Authenticate first; on failure reset and let the user retry.
-            if let Err(e) = g.authenticate(&user, &pass) {
-                *conn = None;
-                password.set_text("");
-                status.set_label(&e);
-                return;
-            }
+                // Record this login before greetd starts the session (and likely
+                // kills us), so the next start can show it.
+                State::save(&state_file, &user, &state::now_display());
 
-            // Credentials accepted — record this login before greetd starts the
-            // session (and likely kills us), so the next start can show it.
-            State::save(&state_file, &user, &state::now_display());
-
-            match g.start(&session_command) {
-                Ok(()) => status.set_label("Starting session…"),
-                Err(e) => {
-                    *conn = None;
-                    password.set_text("");
-                    status.set_label(&e);
+                send(SessionEvent::Log("Starting session…".into()));
+                match greetd.start(&session_command) {
+                    Ok(()) => send(SessionEvent::Started),
+                    Err(e) => send(SessionEvent::Error(e)),
                 }
-            }
+            });
         }
     });
 
@@ -352,6 +457,50 @@ fn build_ui(app: &Application, config: &Config) {
         username.grab_focus();
     } else {
         password.grab_focus();
+        // Presenting the window briefly focuses the username entry first, which
+        // select-alls its prefilled text; GtkText keeps drawing that selection
+        // even after focus moves away. Collapse it so only the password reads as
+        // active. (-1 = end of text, so both bounds land past the last char.)
+        username.select_region(-1, -1);
+    }
+}
+
+/// Append a line to the in-card log, styled as info or error, and trim the box
+/// back to the most recent [`LOG_MAX_LINES`] so the card can't grow unbounded.
+fn log_line(log: &GtkBox, text: &str, error: bool) {
+    let line = Label::builder()
+        .label(text)
+        .halign(Align::Start)
+        .xalign(0.0)
+        .wrap(true)
+        .build();
+    line.add_css_class("log-line");
+    if error {
+        line.add_css_class("log-error");
+    }
+    log.append(&line);
+
+    let mut count = 0;
+    let mut child = log.first_child();
+    while let Some(c) = child {
+        count += 1;
+        child = c.next_sibling();
+    }
+    while count > LOG_MAX_LINES {
+        match log.first_child() {
+            Some(first) => {
+                log.remove(&first);
+                count -= 1;
+            }
+            None => break,
+        }
+    }
+}
+
+/// Drop every line from the log (used when a fresh attempt begins).
+fn log_clear(log: &GtkBox) {
+    while let Some(child) = log.first_child() {
+        log.remove(&child);
     }
 }
 

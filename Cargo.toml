@@ -11,6 +11,8 @@ serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 libc = "0.2"
+# Thread → GTK-main-loop channel for the off-thread greetd conversation.
+async-channel = "2"
 
 [profile.release]
 opt-level = "s"

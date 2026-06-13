@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(niri msg windows *)",
+      "Bash(cargo clippy *)",
+      "Bash(./target/debug/soso --print-info)"
+    ]
+  }
+}
